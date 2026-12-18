@@ -18,8 +18,8 @@ jobs:
     name: docs / style-and-links
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       - name: Install yamllint
@@ -69,7 +69,7 @@ jobs:
       TRIVY_IMAGE: >-
         aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Trivy on the runner
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
