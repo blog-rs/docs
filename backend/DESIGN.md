@@ -565,7 +565,7 @@ backend/
 │   ├── API.md                     # 人类可读 API 文档（由 openapi.json 与手写说明合成）
 │   └── SECURITY.md                # 威胁模型与 break-glass 流程
 ├── openapi.json                   # utoipa 生成，CI 断言与路由一致
-├── Dockerfile                     # 多阶段 → distroless
+├── Dockerfile                     # artifacts → Melange + apko，保留本地离线构建
 ├── compose.yaml                   # PG + Valkey + 服务
 ├── justfile
 ├── .env.example

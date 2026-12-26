@@ -68,18 +68,18 @@
 
 ---
 
-## 4. 容器镜像（`frontend/Dockerfile`）
+## 4. 容器镜像（`frontend/Dockerfile`、`packaging/`）
 
 三阶段构建：
 1. `static-files`（`docker.io/library/node:24-bookworm-slim@sha256:...`）：校验官方 `pnpm` tarball SHA-512 后离线安装，冻结锁文件安装依赖并执行 `pnpm build` 生成 `dist/`。
 2. `builder`（`docker.io/library/rust:1.99-alpine@sha256:...`）：安装 `build-base`、`cmake`，`cargo build --release --locked --bin blog-gateway`。
-3. 运行时（`gcr.io/distroless/static-debian13:nonroot@sha256:...`）：以 `USER 65532:65532` 运行 `/usr/local/bin/blog-gateway`，静态文件位于 `/var/www/blog/`，监听 `0.0.0.0:8080`，`HEALTHCHECK` 调用 `["/usr/local/bin/blog-gateway", "--healthcheck"]`。
+3. `artifacts` 导出静态文件、网关与许可证。Melange 签署 APK 和索引，apko 组装 Wolfi 运行镜像。以 `USER 65532:65532` 运行 `/usr/local/bin/blog-gateway`，静态文件位于 `/var/www/blog/`，监听 `0.0.0.0:8080`，`HEALTHCHECK` 调用 `["/usr/local/bin/blog-gateway", "--healthcheck"]`。
 
 ---
 
 ## 5. SBOM 与供应链安全审计（`scripts/build_images.sh`）
 
-1. **基础镜像校验**：核对 `backend/Dockerfile` 与 `frontend/Dockerfile` 中所有基础镜像的不可变 SHA-256 digest，并用 `cosign verify` 验证 Distroless 发布者签名。
+1. **基础镜像校验**：核对 Rust 和 Node.js 编译镜像摘要、Wolfi 公钥和 APK 签名，比较 apko 与 Docker 的镜像层。CI 用 Cosign 验证 Melange 和 apko 发布签名。
 2. **CycloneDX SBOM 生成**：使用锁文件（`frontend/pnpm-lock.yaml`、`frontend/gateway/Cargo.lock`、`backend/Cargo.lock`）通过 `trivy fs --include-dev-deps --format cyclonedx` 生成三份 SBOM（`frontend-node.cdx.json`、`pingora-rust.cdx.json`、`backend-rust.cdx.json`），存放在 `artifacts/image-security/run.*/`。
 3. **漏洞与 CIS 合规扫描**：Trivy 扫描三份清单与两张最终镜像，执行 `docker-cis-1.6.0` 检查、`docker export` 文件系统审计（含 setuid/setgid 检查），并对全部报告与镜像 ID 生成 `SHA256SUMS` 与签名（`SHA256SUMS.sig`、`audit.pub`）。
 
