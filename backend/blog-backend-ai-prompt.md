@@ -59,7 +59,7 @@
 | 可观测性 | `tracing` + `tracing-subscriber`（JSON/Pretty）、`x-request-id`、Prometheus `/metrics`（`metrics-exporter-prometheus` 禁用默认 push/listener） |
 | 错误模型 | 统一错误响应，遵循 RFC 9457 Problem Details（`application/problem+json`） |
 | 测试 | 常规单测与路由级中间件测试用 `cargo test --locked --all-targets`；真实 PostgreSQL 与 Valkey 集成测试标记 `#[ignore]`，通过 `make test-integration` 及 CI 服务容器运行 |
-| 容器化 | Rust 静态编译、Melange 签包、apko 组装 Wolfi 非 root 镜像、Trivy 审计，仅内部网络可达 |
+| 容器化 | 默认在 Linux 上由 Melange + Bubblewrap 编译签包、apko 组装 Wolfi 镜像，无需 Docker。可选 Dockerfile + Distroless，两种方式都要求 Trivy 审计和非 root 运行，仅内部网络可达 |
 | CI | GitHub Actions（`.github/workflows/backend-ci.yml`）：`fmt` / `clippy --all-targets -- -D warnings` / `cargo deny` / 单测 + 真实 PG/Valkey 集成测试 |
 
 ---
