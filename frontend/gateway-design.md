@@ -2,6 +2,7 @@
 
 - **网关实现**：实际运行的是仓库内基于 Cloudflare Pingora 0.9.1 + `tower-http` 自研的 `blog-gateway`（源码见 [gateway/src/](https://github.com/blog-rs/blog-rs/tree/dev/frontend/gateway/src)），而非下文早期调研阶段讨论的 `pingap`。本文保留早期选型记录，并以本节与当前源码为准。
 - **当前能力**：静态文件托管、中英文 CSR 外壳回退、文章深链接匿名抓取 SEO 元数据注入、同源反代 `/api/v1/**` 与实时 RSS/Sitemap、反爬 UA 拦截（放行主流搜索引擎）、媒体与静态资产防盗链、Exploit 路径/遍历拦截、按 IP 分级限流以及统一安全响应头（严格 CSP、`Permissions-Policy`、`COOP`/`CORP`、HTTPS HSTS、管理端/搜索页 `X-Robots-Tag: noindex`）。
+- **Anthropic 爬虫**：静态 `robots.txt` 对 `ClaudeBot`、`Claude-User`、`Claude-SearchBot`、`Claude-Web` 和 `anthropic-ai` 逐一声明 `Disallow: /`。默认网关在静态文件和上游转发之前按 UA 拦截，仅允许这些标识通过 GET 或 HEAD 读取 `/robots.txt`。扫描器和自定义黑名单仍生效。
 - **与后端隔离**：网关仅透传 `/api/v1/**`、`/rss.xml`、`/en/rss.xml`、`/sitemap-*.xml`，不暴露 `/metrics`、`/healthz`、`/readyz`、`/openapi.json`。
 
 > **文档状态**：v1.1（已与 `frontend/gateway/` 实际实现对齐）。
