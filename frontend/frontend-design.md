@@ -2,6 +2,7 @@
 
 > **文档状态**：v1.0（设计阶段，未开始编码）。
 > **实现现状（2026-12）**：公共站已从构建期 SSG 改为**运行时 CSR 外壳**（`src/pages/[...language]/app.astro` + `src/scripts/public-app.ts`，构建产物中中英各一份外壳）。本文 §3、§4.1、§10.3 里「逐篇预渲染文章、客户端不解析 Markdown」属于设计初稿，现状以 [`gateway-design.md`](gateway-design.md) §3 与 [`README.md`](https://github.com/blog-rs/blog-rs/blob/dev/frontend/README.md) 的网关要点为准；管理后台仍为构建期独立 HTML 入口。
+> **网关名称**：全文的「pingap」指实际运行的 `blog-gateway`（自研 Pingora，见 [`gateway-design.md`](gateway-design.md) 顶部），接口路径以 `API.md` 为准（`/auth/sessions` 等），下文的初稿路径仅作历史记录。
 > **对应后端**：[`../backend/DESIGN.md`](../backend/DESIGN.md)（v3）与 [`API.md`](https://github.com/blog-rs/blog-rs/blob/dev/frontend/API.md)（v0.1）。
 > **配套文件**：[`frontend-ai-prompt.md`](frontend-ai-prompt.md)、[`gateway-design.md`](gateway-design.md)、[`gateway-ai-prompt.md`](gateway-ai-prompt.md)。
 > **语言约定**：本设计文档用中文；**代码注释用中文，代码标识符用英文**；**所有面向用户的界面文案由前端 i18n 决定**（zh-CN 与 en 两套，默认 zh-CN）；**后端 API 的一切输出是英文**，前端不得直接把后端的 `detail` 当界面文案用（见 §5）。
@@ -23,7 +24,7 @@
 | 部分 | 形态 | 说明 |
 |---|---|---|
 | **公共站点** | 静态外壳 + 客户端渲染（CSR） | 首页、文章列表、文章详情、分类、独立页面、归档、搜索、RSS、sitemap、404（正文由浏览器端按 `location.pathname` 取数渲染） |
-| **管理后台** | 静态托管 + 客户端渲染（CSR） | 登录/2FA、文章与草稿、定时发布、评论审批、媒体库、分类、页面、用户、角色、站点设置、EOL 告警、审计日志 |
+| **管理后台** | 静态托管 + 客户端渲染（CSR） | 登录/2FA、文章与草稿、定时发布、评论审批、媒体库、分类、页面、用户、角色、站点设置、审计日志 |
 | **不做** | — | 后端逻辑、Markdown 存储、图片处理（都在后端）；不做 SSR 运行时；不做多租户 |
 
 ### 1.3 明确不做的事（避免过度设计）
@@ -51,7 +52,7 @@
 | RSS | `@astrojs/rss` | 4.0.19 | 官方集成 |
 | 包管理 | pnpm | 10.x | 本机已提供（`~/.dsh/.../pnpm/bin/pnpm.mjs`）；锁文件即 SBOM 的输入之一 |
 | 单元/组件测试 | Vitest + `@testing-library/vue` | 最新稳定 | 与 Vite 同栈，零额外配置 |
-| 端到端测试 | Playwright | 最新稳定 | 能跑真实后端 + 真实 pingap（Apple container） |
+| 端到端测试 | Playwright | 最新稳定 | 静态产物 + 同源 mock API；真实后端需另起环境 |
 | 无障碍测试 | `@axe-core/playwright` | 最新稳定 | 在 E2E 里断言 |
 | Lint/格式化 | ESLint 9（flat config）+ Prettier | 最新稳定 | 或改用 Biome，但**必须二选一并说明理由**，不得两套并存 |
 | Markdown 渲染 | `remark` + `rehype`（构建期） | 最新稳定 | 见 §10.3：**渲染发生在构建期，客户端不引入 Markdown 解析器** |
@@ -103,6 +104,11 @@
 
 在其确定之前，本设计按"匿名可读已发布作品"前置假设推进。**这是前后端联调的阻塞项。**
 
+> **已解决（2026-12-23 与后端代码核对）**：匿名 `GET /pages`、`/categories`、`/articles`、`/articles/{slug}`、
+> `/articles/{id}/comments`、`/settings` 以及 RSS/Sitemap 返回 200，只返回 `status = published` 且 `published_at <= now()`
+> 的内容（详情、评论、浏览计数与 Feed 也接受已到点但调度器尚未处理的 `scheduled` 文章）。匿名访问 `/users/me` 返回 401，
+> 写操作与 `/media` 上传需要登录与 CSRF。
+
 ---
 
 ## 4. 页面与路由
@@ -132,24 +138,27 @@
 
 | 路径 | 功能 | 关键 API |
 |---|---|---|
-| `/admin/login` | 登录 + 2FA 两阶段 | `POST /auth/login`、`POST /auth/2fa/challenge`、`POST /auth/2fa/email/send` |
-| `/admin` | 仪表盘（站点概况、未读告警） | `GET /admin/alerts?resolved=false` |
+| `/admin/login` | 登录 + 2FA 两阶段 | `POST /auth/sessions`、`POST /auth/2fa/challenges`、`POST /auth/2fa/email-codes` |
+| `/admin` | 仪表盘（最近文章、待审评论） | `GET /articles`、`GET /comments?status=pending` |
 | `/admin/articles` | 文章列表（含草稿/定时） | `GET /articles?status=` |
-| `/admin/articles/new`、`/admin/articles/{id}` | 编辑器（Markdown 源码 + 预览） | `POST/PATCH /articles`、`/schedule`、`/publish`、`/archive` |
-| `/admin/comments` | 待审评论 + 审批 | `GET /comments/pending`、`POST /comments/{id}/approve\|reject` |
-| `/admin/media` | 媒体库（上传 ≤ 2 MiB、复制链接） | `POST /media`、`DELETE /media/{id}` |
-| `/admin/categories` | 分类管理 | `/categories` |
-| `/admin/pages` | 独立页面管理 | `/pages` |
-| `/admin/users` | 用户管理、组、角色、权限覆盖 | `/users`、`/users/{id}/group\|roles\|overrides` |
-| `/admin/roles` | 角色模板 | `/roles` |
+| `/admin/articles/new`、`/admin/articles/{id}` | 编辑器（Markdown 源码 + 预览） | `POST/PATCH /articles/{key}`、`PUT /articles/{id}/status` |
+| `/admin/comments` | 待审评论 + 审批 | `GET /comments?status=pending`、`PATCH /comments/{id}` |
+| `/admin/media` | 媒体库（上传 ≤ 2 MiB、复制链接） | `GET/POST /media`、`DELETE /media/{id}` |
+| `/admin/categories` | 分类管理 | `/categories`、`/categories/{key}` |
+| `/admin/pages` | 独立页面管理 | `/pages`、`/pages/{slug}` |
+| `/admin/users` | 用户管理、用户组、位掩码权限、封禁 | `/users`、`/users/{id}/group\|permissions\|admin\|ban` |
 | `/admin/settings` | 站点设置（白名单键） | `GET/PATCH /settings` |
-| `/admin/alerts` | 告警列表（EOL 等） | `/admin/alerts`、`/admin/alerts/{id}/ack` |
 | `/admin/audit` | 审计日志 | `GET /audit-logs` |
-| `/admin/profile` | 个人资料、改密、2FA 绑定/恢复码 | `/users/me`、`/auth/2fa/*` |
+| `/admin/profile` | 个人资料、改密、2FA 绑定/恢复码 | `/users/me`、`/users/me/password`、`/auth/2fa/*` |
+
+没有角色页：后端已用按用户的位掩码权限取代角色模型。
 
 **权限感知**：后台菜单与按钮必须按后端返回的权限集合渲染，但**前端隐藏 ≠ 授权**。每个写操作的 403 都必须被正确处理并给出可读提示（见 §5）。
 
-> 后端需要在 `GET /users/me` 的响应里返回**已解析的权限集合**（`permissions: ["article:create", ...]`）与 `group`，否则前端只能靠猜。**这是需要后端补充的字段**，见 §17 Q3。
+> **已解决（2026-12-23 与后端代码核对）**：`GET /users/me` 返回 `group`、`is_admin` 与 `permissions`——
+> 后者是十六进制位掩码矩阵对象（`{"post":{"own":"F","other":"1"},"comment":{"own":"F","other":"1"}}`），
+> 不是 `string[]`。前端据此判断 `post` / `comment` × `own` / `other` 的 read(1) / create(2) / update(4) / delete(8) 位，
+> 后台能力看 `is_admin`。原问题的背景见 §17 Q3。
 
 ---
 
@@ -195,7 +204,7 @@
 
 - **同源部署**：页面与 API 由同一个 pingap 提供（`/` 静态、`/api/*` 反代到后端），因此：请求用相对路径 `/api/v1/...`；Cookie 自动携带；`same-origin` 即可。
 - 所有请求 `credentials: 'same-origin'`，`headers.Accept = 'application/json'`。
-- **非幂等请求必须带 `X-CSRF-Token`**：值从 `csrf_token` Cookie 读取（该 Cookie 是唯一非 HttpOnly 的认证相关 Cookie）。
+- **非幂等请求必须带 `X-CSRF-Token`**：值从 CSRF Cookie 读取（唯一非 HttpOnly 的认证相关 Cookie）。Cookie 名在 `Secure` 环境下是 `__Host-csrf_token`、dev 下是 `csrf_token`，前端两个名字都读、`__Host-` 优先（`src/lib/api/csrf-cookie.ts`）。
 - 请求头 `X-Timezone`：取自 `Intl.DateTimeFormat().resolvedOptions().timeZone`，让后端渲染 `*_local` 字段。
 - `POST` 写操作带 `Idempotency-Key`（`crypto.randomUUID()`），防网络重试导致重复创建。
 
@@ -208,7 +217,7 @@
 - 401 处理器必须是**单例**：第一个 401 发起 refresh，其余请求**排队等待**同一个 Promise；
 - refresh 成功 → 所有排队请求重放一次；失败 → 全部拒绝并跳登录；
 - **每个请求只重放一次**，避免死循环；
-- `/auth/refresh` 自身返回 401 时不再尝试 refresh。
+- 刷新接口 `PUT /api/v1/auth/sessions/current` 自身返回 401 时不再尝试 refresh。
 
 这条必须有**自动化测试**（见 §13），不能靠 review。
 
@@ -285,7 +294,7 @@
 
 ### 10.1 CSP 由网关注入，不由前端负责
 
-API 响应上的安全头只保护 API。**HTML 响应的 CSP 必须由 pingap 注入**（草案见 [`gateway-design.md`](gateway-design.md) §5）。前端要把自己的资源外链控制在 CSP 允许范围内：
+API 响应上的安全头只保护 API。**HTML 响应的 CSP 由自研网关 `blog-gateway` 注入**（`frontend/gateway/src/responses.rs` 里的常量，见 [`gateway-design.md`](gateway-design.md) §5）。后端站点设置里的 `csp.extra_directives` 目前**没有被任何组件读取**，不要指望它能放宽 CSP。前端要把自己的资源外链控制在 CSP 允许范围内：
 
 - 不引用第三方脚本、第三方字体、第三方 CSS、第三方分析；
 - 不写内联 `<script>`（主题初始化那一段用 nonce 或改为外部小文件 + `defer`）；
@@ -294,8 +303,8 @@ API 响应上的安全头只保护 API。**HTML 响应的 CSP 必须由 pingap �
 ### 10.2 认证信息只走 HttpOnly Cookie
 
 - **禁止**把 access/refresh token 放到 `localStorage` 或 `sessionStorage`；
-- 前端只读 `csrf_token`（它本来就要能被 JS 读到）；
-- 登出调用 `POST /auth/logout`，并清空前端缓存（权限、用户信息、列表数据）。
+- 前端只读 CSRF Cookie（`__Host-csrf_token`，dev 下 `csrf_token`；它本来就要能被 JS 读到）；
+- 登出调用 `DELETE /api/v1/auth/sessions/current`，并清空前端缓存（权限、用户信息、列表数据）。
 
 ### 10.3 Markdown 渲染：只允许在构建期（除非启用 §3.3 备选）
 
@@ -308,6 +317,7 @@ API 响应上的安全头只保护 API。**HTML 响应的 CSP 必须由 pingap �
 ### 10.4 其他
 
 - 上传前在客户端做**预检**（类型白名单 + 2 MiB 上限），但**服务端校验才是权威**，前端预检只为体验；
+  （落地注：`MediaView.vue` 的预检白名单目前包含 `image/avif`，而服务端只接受 png / jpeg / gif / webp，AVIF 会在服务端被 `415` 拒绝——预检应与 `backend/docs/API.md` §17 的类型列表保持一致）；
 - 不在 URL 或日志里放敏感信息；
 - 用户可控文本（昵称、简介）渲染为**文本**而非 HTML。
 
@@ -317,19 +327,19 @@ API 响应上的安全头只保护 API。**HTML 响应的 CSP 必须由 pingap �
 
 ```mermaid
 flowchart LR
-  browser["浏览器"] -->|"https://blog.example.com"| gw["pingap 0.15<br/>静态托管 + 反向代理"]
-  gw -->|"GET /_astro/*、/*.html"| www["静态站点产物 /opt/pingap/www"]
+  browser["浏览器"] -->|"https://blog.example.com"| gw["blog-gateway（Pingora 0.9.1）<br/>静态托管 + 反向代理"]
+  gw -->|"GET /_astro/*、/*.html"| www["静态站点产物 /var/www/blog"]
   gw -->|"/api/v1/** 反代 + XFF"| api["blog-backend<br/>:8080"]
   api --> pg[("PostgreSQL 17")]
   api --> vk[("Valkey 8")]
 ```
 
-**为什么必须同源**（不是可选项）：后端用 `SameSite=Strict` Cookie，并由后端校验 `Origin`/`Referer` 与 `Sec-Fetch-Site: same-origin`。跨域部署下 refresh Cookie 根本不会被发送，登录直接失效。pingap 把静态资源与 `/api` 放在同一个 origin 下，正好满足。
+**为什么必须同源**（不是可选项）：后端用 `SameSite=Strict` Cookie，并由后端校验 `Origin`/`Referer` 与 `Sec-Fetch-Site: same-origin`。跨域部署下 refresh Cookie 根本不会被发送，登录直接失效。网关把静态资源与 `/api` 放在同一个 origin 下，正好满足。
 
 **必须同时改的后端配置**（否则生产启动会被后端自己的安全校验拒绝，退出码 2）：
 
 ```
-BLOG_TRUSTED_PROXIES=<pingap 的容器/负载均衡地址 CIDR>
+BLOG_TRUSTED_PROXIES=<网关的容器/负载均衡地址 CIDR>
 BLOG_ENV=prod
 ```
 
@@ -341,7 +351,7 @@ BLOG_ENV=prod
 - 网关必须设置 `X-Forwarded-For` / `X-Forwarded-Proto` / `X-Real-IP`。
 - **不要在网关重复实现 CSRF 防护**：后端已实现双提交校验，网关再加一层只会导致合法请求被拦。
 - 缓存策略：`/_astro/*`（内容哈希文件名）`Cache-Control: public, max-age=31536000, immutable`；HTML 用短 TTL 或 `no-cache`。
-- 压缩：需要确认 pingap 的 directory 插件是否支持预压缩文件（`.br`/`.gz`）或动态压缩；**未核实前不要假设**（见 [`gateway-design.md`](gateway-design.md) §8）。
+- 压缩：由网关的 Pingora `ResponseCompression` 模块按请求的 `Accept-Encoding` 动态压缩（gzip）。
 
 ---
 
@@ -403,13 +413,13 @@ frontend/
 
 **不可跳过的用例**（`skip` / `ignore` 一律视为不通过）：
 
-1. **并发 401 只触发一次 refresh**：模拟 5 个并发请求同时 401，断言 `/auth/refresh` 只被调用 1 次，且 5 个请求都成功重放。
+1. **并发 401 只触发一次 refresh**：模拟 5 个并发请求同时 401，断言 `PUT /api/v1/auth/sessions/current` 只被调用 1 次，且 5 个请求都成功重放。
 2. **CSRF 缺失必须失败**：不带 `X-CSRF-Token` 的写请求返回 401/403，且界面提示可读。
 3. **422 字段错误映射到表单字段**。
 4. **i18n 缺 key 回退**且开发模式有告警。
 5. **`*_local` 优先渲染**：注入一个 `+08:00` 时间，断言界面显示的不是再偏移一次的结果。
 
-E2E 依赖真实环境：PostgreSQL + Valkey + 后端 + pingap，用 Apple `container` 起（本机已可用，见 [gateway-design.md](gateway-design.md) §7）。
+E2E 默认跑在静态产物 + 同源 mock API 上（`scripts/mock-api-server.mjs`）；要对着真实后端跑，需要另起 PostgreSQL + Valkey + 后端 + 网关。
 
 ---
 
@@ -421,7 +431,7 @@ E2E 依赖真实环境：PostgreSQL + Valkey + 后端 + pingap，用 Apple `cont
 | ② | API 客户端：`apiFetch`、单飞刷新、CSRF、游标分页、问题映射 | Vitest 覆盖 §13 的 1/2/3/4/5 全部用例 |
 | ③ | 公共站点：首页、列表、详情、分类、独立页面、归档、搜索 | 构建期抓取真实后端产出静态 HTML；sitemap/RSS/OG 正确 |
 | ④ | 管理后台：登录 + 2FA → 文章编辑/定时发布 → 评论审批 | E2E 全绿 |
-| ⑤ | 管理后台剩余：媒体、分类、页面、用户/角色/权限、设置、告警、审计 | E2E 全绿；权限感知菜单 |
+| ⑤ | 管理后台剩余：媒体、分类、页面、用户/角色/权限、设置、审计 | E2E 全绿；权限感知菜单 |
 | ⑥ | SEO/可访问性/性能收敛 | Lighthouse 与 axe 达标；体积预算达标 |
 | ⑦ | 交付网关与镜像（见 gateway-design.md） | 镜像内含完整 SBOM；`curl` 校验安全头与缓存 |
 
@@ -444,13 +454,13 @@ E2E 依赖真实环境：PostgreSQL + Valkey + 后端 + pingap，用 Apple `cont
 
 | 风险 | 影响 | 缓解 |
 |---|---|---|
-| **匿名读取在后端未定义** | 静态构建抓不到数据，整站不可用 | 作为阻塞项提给后端（§3.4） |
+| ~~匿名读取在后端未定义~~ | 静态构建抓不到数据，整站不可用 | 已解决：后端允许匿名读取已发布内容（§3.4） |
 | 静态构建需重新触发才能上线新文章 | 最长约 5 分钟延迟 | 定时重建 + 发布 webhook；必要时走 §3.3 备选 |
 | Astro 7 / Tailwind 4 / TS 7 都是新大版本 | 凭记忆写配置会直接失败 | 强制核对官方文档；不确定就停下来问 |
 | 一次性 refresh token + 并发 401 | 用户被强制登出 | 单飞刷新 + 专门测试（§13.1） |
 | `*_local` 与本地换算重复偏移 | 时间显示错乱 | 规则固化 + 专门测试（§13.5） |
-| Pingap 的压缩/响应头插件能力未核实 | CSP 或压缩方案落空 | 见 [gateway-design.md](gateway-design.md) §8，先核实再实现 |
-| 后端 `GET /users/me` 不含权限集合 | 后台菜单无法正确渲染 | 作为需求提给后端（§17 Q3） |
+| 早期方案依赖 pingap 的插件能力 | CSP 或压缩方案落空 | 已改为自研网关，响应头与压缩由 `responses.rs` / `ResponseCompression` 直接实现 |
+| ~~后端 `GET /users/me` 不含权限集合~~ | 后台菜单无法正确渲染 | 已解决：返回 `group` / `is_admin` / `permissions` 位掩码矩阵（§4） |
 
 ---
 
@@ -466,8 +476,9 @@ E2E 依赖真实环境：PostgreSQL + Valkey + 后端 + pingap，用 Apple `cont
 
 3. **后端需要补的字段**：`GET /users/me` 是否返回 `permissions: string[]`（已解析的最终权限）？
    *推荐必须返回*，否则前端只能根据组名硬编码菜单可见性，一旦后端调整基线权限，前端就会撒谎。
+   **已落地**：返回的是位掩码矩阵对象而非 `string[]`（见 §4）。
 
-4. **匿名读取**（§3.4）：确认匿名可读已发布内容，且只读 `published`。
+4. **匿名读取**（§3.4）：确认匿名可读已发布内容，且只读 `published`。**已确认并落地**。
 
 5. **默认语言**：`zh-CN` 为默认、英文走 `/en/` 前缀，是否同意？
    *推荐同意*：本站以中文为主，默认语言不带前缀对 SEO 与分享链接最友好。

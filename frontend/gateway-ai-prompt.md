@@ -55,7 +55,7 @@
 ## 3. 安全防护与响应头（`security.rs`）
 
 1. **防 Exploit 与扫描探测**：拦截路径遍历、NUL 字节、超长 URI、`TRACE` 等非法方法及 `/.env`、`/.git`、`/wp-*`、`*.php`/`*.sql`/`*.map` 探测。
-2. **反爬 UA 拦截**：拦截常见漏洞扫描器与 AI/恶意爬虫 UA（由 `BLOG_GATEWAY_ANTI_SCRAPE` / `BLOG_GATEWAY_BLOCKED_UA` 控制），同时放行 Googlebot、Bingbot、Baiduspider 等主流搜索引擎。
+2. **反爬 UA 拦截**：拦截常见漏洞扫描器与 AI/恶意爬虫 UA（由 `BLOG_GATEWAY_ANTI_SCRAPE` / `BLOG_GATEWAY_BLOCKED_UA` 控制）。**只有黑名单**：UA 是客户端自报的字符串，"白名单优先"等于在 UA 里带一个 `Googlebot` 就能绕过整个名单；Googlebot、Bingbot、Baiduspider 的 UA 不含名单里的标记，所以照常放行。
 3. **按 IP 分级限流**：区分全站与抓取敏感路径的每分钟限流桶，超限返回 `429` + `Retry-After: 60`。
 4. **防盗链**：对媒体与静态图片/字体资产校验 `Referer` 与 `Sec-Fetch-Site`。
 5. **统一安全响应头**：

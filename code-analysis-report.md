@@ -17,7 +17,7 @@
 
 | 维度 | 当前评价 | 关键证据 |
 |---|---|---|
-| 安全防护（认证 / CSRF / 防攻击 / 防盗链 / 反爬） | **强** | 后端 `exploit_guard` + `browser_guard` + 媒体防盗链 + `session_version` 即时吊销；网关 UA 反爬（放行主流搜索引擎）+ Referer 防盗链 + Exploit 拦截 + 按 IP 限流 + 严格安全头 |
+| 安全防护（认证 / CSRF / 防攻击 / 防盗链 / 反爬） | **强** | 后端 `exploit_guard` + `browser_guard` + 媒体防盗链 + `session_version` 即时吊销；网关 UA 反爬（2026-12-22 起改为纯黑名单，不再对搜索引擎做白名单放行）+ Referer 防盗链 + Exploit 拦截 + 按 IP 限流 + 严格安全头 |
 | RESTful API 与契约一致性 | **强** | 43 路径全部统一为标准 RESTful 资源 + HTTP 动词，`openapi.json` 由 `utoipa-axum` 路由同源生成，前后端逐字节一致 |
 | SEO 与后端防收录隔离 | **强** | 前端支持双语 `canonical`/`hreflang`、OG/Twitter Card、文章直达网关元数据注入、实时 RSS/Sitemap 及反爬 `robots.txt`；后端独立返回 `Disallow: /` 的 `/robots.txt` 与全局 `X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex`，生产隐藏 `/openapi.json` |
 | 部署网络隔离（K8s & Docker Compose） | **强** | Helm Chart 默认启用 `NetworkPolicy` 且禁止后端默认开放端口/绑定域名；根级 [compose.yaml](https://github.com/blog-rs/blog-rs/blob/dev/compose.yaml) 与 [backend/compose.yaml](https://github.com/blog-rs/blog-rs/blob/dev/backend/compose.yaml) 仅开放前端端口，后端/PG/Valkey 位于 `internal: true` 网络 |
@@ -26,6 +26,10 @@
 ---
 
 ## 2. 全量验证实测总表（2026-12-16）
+
+> 表中的测试数量是 2026-12-16 的实测值，文档没有随之后的提交更新；最新的数量以 CI 输出为准
+> （2026-12-23：后端 158 + 5 个测试、网关 10 个、前端 Vitest 108 个）。第 9 行的网关行为在 2026-12-22 有改动，
+> 见第 1 节表格的备注。
 
 | # | 检查项 | 命令 | 结果 |
 |---|---|---|---|

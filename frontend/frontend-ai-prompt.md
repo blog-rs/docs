@@ -30,7 +30,7 @@
 | 部分 | 形态 | 内容 |
 |---|---|---|
 | 公共站点 | 静态外壳（`app.astro`）+ 客户端渲染（CSR） | 首页、文章列表、文章详情、分类、独立页面、归档、搜索、外链确认页、RSS/sitemap 兜底、`robots.txt`、404（浏览器端按 `location.pathname` 从同源 API 取数） |
-| 管理后台 | 静态 HTML 壳（`admin/[...section].astro`）+ Vue 3 SPA | 登录/2FA、文章与草稿/定时发布、评论审批、媒体库、分类、页面、用户与位掩码权限、站点设置、EOL 告警、审计日志、个人资料 |
+| 管理后台 | 静态 HTML 壳（`admin/[...section].astro`）+ Vue 3 SPA | 登录/2FA、文章与草稿/定时发布、评论审批、媒体库、分类、页面、用户与位掩码权限、站点设置、审计日志、个人资料 |
 
 **硬约束（不可放宽）**：
 
@@ -62,7 +62,7 @@
 ### 3.1 认证与请求
 
 1. 所有请求走统一的 `apiFetch` 封装（`src/lib/api/client.ts`），相对路径 `/api/v1/...`，`credentials: 'same-origin'`，**禁止**在组件里直接 `fetch`。
-2. 写操作（`POST`/`PATCH`/`PUT`/`DELETE`）必须带 `X-CSRF-Token`（从 `csrf_token` Cookie 读取）。**禁止**把 access/refresh token 放进 `localStorage`/`sessionStorage`。
+2. 写操作（`POST`/`PATCH`/`PUT`/`DELETE`）必须带 `X-CSRF-Token`（从 CSRF Cookie 读取；`Secure` 环境叫 `__Host-csrf_token`，dev 下叫 `csrf_token`，两个名字都要读、`__Host-` 优先）。**禁止**把 access/refresh token 放进 `localStorage`/`sessionStorage`。
 3. `POST` 必须带 `Idempotency-Key`（`crypto.randomUUID()`）。
 4. **401 刷新必须单飞（single-flight）**：并发多个 401 时只发一次 `PUT /api/v1/auth/sessions/current`，其余请求排队等待同一个 Promise；每个请求最多重放一次；刷新接口自身 401 时不再尝试。**必须有自动化测试。**
 5. 请求带 `X-Timezone`（`Intl.DateTimeFormat().resolvedOptions().timeZone`）。
