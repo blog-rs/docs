@@ -52,32 +52,32 @@
 | 数据库访问 | `sqlx`（`0.9`），**全部走运行时严格参数化查询**（不使用 `query!` 编译期宏，避免本地编译强依赖真实数据库） |
 | 迁移 | `sqlx::migrate!`，SQL 迁移文件纳入 `migrations/` 版本控制，默认不在启动时自动迁移，需显式 `--migrate` |
 | 缓存 | Valkey（Redis 协议兼容，使用 `redis` crate） |
-| 认证 | `HttpOnly; Secure; SameSite=Strict` Cookie（JWT access token 短期 + refresh token 一次性轮换存 Valkey 哈希）+ 双提交 `X-CSRF-Token` + TOTP/邮件 2FA |
-| 密码哈希 | **默认 `yescrypt`**（`yescrypt` crate），保留 `argon2id` 可选扩展位（哈希串按 MCF 前缀分派） |
+| 认证 | `HttpOnly; Secure; SameSite=Strict` Cookie（JWT access token 短期 + refresh token 一次性轮换存 Valkey 哈希）+ 双提交 `X-CSRF-Token` + TOTP/邮件 2FA。`Secure` 开启时 Cookie 名带 `__Host-` / `__Secure-` 前缀（见 `docs/API.md` §1.4），读写只认带前缀的名字 |
+| 密码哈希 | **只用 `yescrypt`**（`yescrypt` crate）；`argon2id` 目前只是未接线的扩展位（配置成它会拒绝启动），哈希串按 MCF 前缀分派 |
 | 序列化 | `serde` / `serde_json` |
 | 文档 | OpenAPI 3.1，使用 `utoipa` + `utoipa-axum` 由真实路由同源生成 `openapi.json`（`examples/dump-openapi.rs`），生产环境默认隐藏 `/openapi.json` |
-| 可观测性 | `tracing` + `tracing-subscriber`（JSON/Pretty）、`x-request-id`、Prometheus `/metrics`（`metrics-exporter-prometheus` 禁用默认 push/listener） |
+| 可观测性 | `tracing` + `tracing-subscriber`（JSON/Pretty）、`x-request-id`、独立的 Prometheus `/metrics` 监听（默认关闭）、Pushgateway 与 Alertmanager |
 | 错误模型 | 统一错误响应，遵循 RFC 9457 Problem Details（`application/problem+json`） |
 | 测试 | 常规单测与路由级中间件测试用 `cargo test --locked --all-targets`；真实 PostgreSQL 与 Valkey 集成测试标记 `#[ignore]`，通过 `make test-integration` 及 CI 服务容器运行 |
-| 容器化 | 多阶段 Dockerfile（`rust` 构建 + `gcr.io/distroless/static-debian13:nonroot` 运行，仅内部网络可达） |
-| CI | GitHub Actions（`.github/workflows/backend-ci.yml`）：`fmt` / `clippy --all-targets -- -D warnings` / `cargo deny` / 单测 + 真实 PG/Valkey 集成测试 |
+| 容器化 | 默认在 Linux 上由 Melange + Bubblewrap 编译签包、apko 组装 Wolfi 镜像，无需 Docker。可选 Dockerfile + Distroless，两种方式都要求 Trivy 审计和非 root 运行，仅内部网络可达 |
+| CI | GitHub Actions（`.github/workflows/backend-ci.yml`）：`fmt` / `clippy --all-targets -- -D warnings` / `cargo deny` / `cargo audit` / 单测 + 真实 PG/Valkey 集成测试 / 重新生成 `openapi.json` 并断言与仓库文件一致 |
 
 ---
 
 ## 3. 数据模型
 
-表名用复数蛇形命名，主键采用 UUID v7，所有时间字段用 `timestamptz`（服务端统一 UTC），软删除用 `deleted_at` 配合部分唯一索引：
+表名用复数蛇形命名，主键采用 UUID（`gen_random_uuid()`，即 v4；只有 `media.id` 由应用生成 UUID v7），所有时间字段用 `timestamptz`（服务端统一 UTC），软删除用 `deleted_at` 配合部分唯一索引：
 
 **内容**
 - `pages`：独立页面。含 `slug`（唯一）、`title`、`content_md`、`status`、`published_at`、`author_id`、时间戳、`deleted_at`。
 - `categories`：分类。含 `slug`、`name`、`description`、`owner_id`、`parent_id`、时间戳、`deleted_at`。
-- `articles`：文章。含 `slug`、`title`、`summary`、`content_md`、`category_id`、`author_id`、`status`（draft/pending/published/archived/scheduled 等）、`published_at`、`view_count`、`allow_comment`、时间戳、`deleted_at`。
+- `articles`：文章。含 `slug`、`title`、`summary`、`content_md`、`category_id`、`author_id`、`status`（`draft` / `pending` / `scheduled` / `published` / `archived`）、`published_at`、`publish_at`、`view_count`、`allow_comment`、`require_comment_approval`（`inherit` / `on` / `off`）、`locale`、`reading_minutes`（生成列）、时间戳、`deleted_at`。
 - `slug_history`：记录历史 `slug`，支持旧链接 301 重定向。
 - 不引入 `tags` / `article_tags`。
 
 **用户与权限**
-- `users`：`id`、`username`（`citext` 唯一）、`email`（`citext` 唯一）、`password_hash`、`display_name`、`avatar_url`、`bio`、`group_id`、`is_admin`、`status`、`ban_status`、`session_version`、`email_verified_at`、`last_login_at`、时间戳、`deleted_at`。
-- `groups`：系统内置参考组（`reader`、`member`、`author`、`admin`），不可通过 API 增删改。
+- `users`：`id`、`username`（`citext` 唯一）、`email`（`citext` 唯一）、`password_hash`、`display_name`、`avatar_url`、`bio`、`group_key`（外键指向 `groups.key`，纯标签）、`is_admin`、`status`（`active` / `banned`）、`timezone`、`session_version`、`email_verified_at`、`last_login_at`、时间戳、`deleted_at`。封禁的起止与原因在 `user_bans`，不在 `users` 上。
+- `groups`：6 条系统内置标签（`reader`、`member`、`author`、`admin`、`superadmin`、`root`），不可通过 API 增删改（触发器拒绝 UPDATE/DELETE）。它们不参与权限判定。
 - `user_permissions`：每用户一条 JSONB 权限矩阵（取代早期 RBAC 的 `roles`/`role_permissions`/`user_roles`/`user_permission_overrides`/`permissions` 表，相关旧表已删除）。
 - `user_bans`：封禁记录（原因、截止时间等）。
 - `user_two_factor` & `user_recovery_codes`：TOTP 密钥与一次性恢复码哈希。
@@ -97,13 +97,13 @@
    - 每个范围用单个十六进制字符表示 4 位掩码：`1` = read、`2` = create、`4` = update（发布、归档、定时均归入 update）、`8` = delete。
    - 示例：`{"post":{"own":"F","other":"1"},"comment":{"own":"F","other":"1"}}`。
 2. **后台能力开关（`users.is_admin`）**：
-   - 管理员（`is_admin = true`）绕过全部内容位校验，并独占用户管理、权限分配、封禁、站点设置、EOL 告警、审计日志、媒体、页面、分类与评论审核等后台能力。
+   - 管理员（`is_admin = true`）绕过全部内容位校验，并独占用户管理、权限分配、封禁、站点设置、审计日志、页面、分类、评论审核与文章审批等后台能力。媒体不是管理员独占：上传与列表只需 `post.own` 的 create 位，删除限上传者本人或管理员。
    - 后台能力不进入内容位掩码。
 3. **不变量（必须有测试覆盖）**：
-   - 只有 `is_admin` 可变更他人权限、用户组、管理员身份与封禁状态。
+   - 只有 `is_admin` 可变更他人权限、用户组、管理员身份与封禁状态（非管理员访问这些端点返回 404）。管理员可以修改自己的用户组标签与权限掩码，但不能自我降级、封禁或删除。
    - 管理员不能自我降级、自我封禁或删除自己。
    - 非管理员访问未发布/无权内容统一返回 404（防枚举）。
-   - 所有权限与安全变更写入 `audit_logs`，审计写入失败时整个业务事务回滚。
+   - 权限、用户、设置、封禁、2FA 等变更写入 `audit_logs`，审计写入失败时整个业务事务回滚。权限拒绝（`DenyReason`）只记 WARN 日志与 `blog_permission_denials_total` 指标，不写审计。
 
 ---
 
@@ -115,7 +115,7 @@
 
 | 分组 | 端点 |
 |---|---|
-| 运维与 Feed | `GET /healthz`、`GET /readyz`、`GET /metrics`（内网或 `X-Metrics-Token`）、`GET /robots.txt`（`Disallow: /`）、`GET /rss.xml`、`GET /en/rss.xml`、`GET /sitemap-{file}`、`GET /openapi.json`（仅非生产或 `dev_mode` 暴露） |
+| 运维与 Feed | `GET /healthz`、`GET /readyz`、`GET /robots.txt`（`Disallow: /`）、`GET /rss.xml`、`GET /en/rss.xml`、`GET /sitemap-{file}`、`GET /openapi.json`（仅非生产或 `dev_mode` 暴露） |
 | 初始化 | `GET /api/v1/setup`、`POST /api/v1/setup`（需一次性 bootstrap token） |
 | 认证与会话 | `POST /api/v1/auth/sessions`（登录）、`PUT /api/v1/auth/sessions/current`（刷新）、`DELETE /api/v1/auth/sessions/current`（登出当前）、`DELETE /api/v1/auth/sessions`（登出全部） |
 | 注册与 2FA | `POST /api/v1/users`（注册）、`POST /api/v1/auth/2fa/challenges`、`POST /api/v1/auth/2fa/email-codes`、`POST /api/v1/auth/2fa/recovery-codes`、`POST/PUT/DELETE /api/v1/auth/2fa/totp`、`POST/PUT /api/v1/auth/email-verifications` |
@@ -129,8 +129,11 @@
 
 ## 6. 启动参数与 EOL 校验（`--safe-mode`）
 
+- EOL 只通过日志和监控传递。检查后将整批状态 PUT 到配置的 Pushgateway，严格模式先尝试推送再退出。管理员告警兼容 API 仅保留非 EOL 记录。
+- 业务端口不提供 `/metrics`。独立的 `BLOG_METRICS_BIND` 和 `BLOG_GATEWAY_METRICS_BIND` 默认关闭，非回环监听需要 `BLOG_METRICS_TOKEN`。详见[监控配置](https://github.com/blog-rs/blog-rs/tree/dev/monitoring)。
+
 - 支持 CLI 参数：`--safe-mode`、`--dev`、`--migrate`、`--healthcheck`。
-- 启动时连接 PostgreSQL 与 Valkey 读取真实服务端版本（`SHOW server_version`、`INFO server`），向 `https://endoflife.date/api/{product}.json` 查询并双写缓存（Valkey + 本地 `./run/eol-cache`）。
+- 连接 PostgreSQL 与 Valkey 后读取真实服务端版本（`SHOW server_version_num`、`INFO server`），向 `https://endoflife.date/api/{product}.json` 查询并双写缓存（Valkey + 本地 `${BLOG_EOL_CACHE_DIR}`，默认 `./run/eol-cache`）。启动期检查只在严格模式（`--safe-mode` 或 `BLOG_EOL_STRICT_PRODUCTS` 非空）下执行；否则只由后台任务在启动后立即做第一次检查，之后按 `BLOG_EOL_RECHECK_INTERVAL_HOURS` 复查。
 - `--safe-mode` 下：已 EOL、未知版本、或 API 不可达（且 `eol.allow_stale_cache=false`）时拒绝启动并返回退出码 `3`；非 safe-mode 下仅 WARN 继续启动。
 - **退出码约定**：配置错误 = `2`，EOL 拒绝启动 = `3`，依赖不可达 = `4`。
 
@@ -149,18 +152,19 @@
 4. 全局中间件包含 `exploit_guard`（拦截路径遍历、NUL 字节、`/.env`、`/.git`、`/wp-*`、`*.php`/`*.sql`/`*.map` 探测等）与 `browser_guard`（`Origin`/`Referer`/`Sec-Fetch-Site` 校验）。
 
 ### 7.3 认证、令牌与防滥用
-- 密码哈希默认 `yescrypt`，`refresh` token 只存 SHA-256 哈希并强制一次性轮换（复用即吊销全部会话并写审计）。
-- JWT 仅使用 HS256，校验 `alg`/`exp`/`iat`/`iss`/`aud` 与 `session_version`。
-- 认证与媒体端点按 Valkey 实施 IP + 账号维度限流，超限返回 `429` + `Retry-After`。
+- 密码哈希用 `yescrypt`（12 字符起、4096 字节封顶，登录时超长密码不做哈希直接拒绝），`refresh` token 只存 SHA-256 哈希并强制一次性轮换（复用即吊销全部会话并写审计）。
+- JWT 仅使用 HS256，校验 `alg`/`exp`/`iat`/`iss`/`aud` 与 `session_version`；`iat` 明显晚于当前时间的令牌直接拒绝（只容忍 5 秒时钟偏差）。
+- 认证与媒体端点按 Valkey 实施按 IP 限流；登录失败另有"账号"与"账号 + 来源 IP"两级计数（15 分钟内 50 次 / 10 次），超限返回 `429` + `Retry-After`。只按账号计数会让知道用户名的人锁死对方账号。
+- TOTP 码一次性使用：被接受的码在 90 秒窗口内再次提交即拒绝。
 - 全局请求体大小限制、请求超时、`CatchPanicLayer` 转换 500 Problem Details、优雅停机、日志密钥脱敏、`deny.toml` 许可与漏洞检查。
 
 ---
 
 ## 8. 初始化引导（Bootstrap）
 
-1. 未初始化时除 `/healthz`、`/readyz`、`GET /api/v1/setup`、`POST /api/v1/setup` 外，其余 API 统一返回 `503 Service Unavailable`。
+1. 未初始化时除 `/healthz`、`/readyz`、`/robots.txt`、`/openapi.json`、`GET /api/v1/setup`、`POST /api/v1/setup` 外，其余 API 统一返回 `503 Service Unavailable`。
 2. 后台周期性轮转 32 字节 CSPRNG Base32 bootstrap token，原子写入 `$BOOTSTRAP_TOKEN_FILE`（默认 `./run/bootstrap-token`，权限 `0600`），并支持 `BOOTSTRAP_LOG_TOKEN` 控制是否输出到启动日志（不额外构建 `blogctl` 二进制）。
-3. `POST /api/v1/setup` 在数据库事务 + Valkey 分布式锁内创建首个管理员账号（`is_admin = true`），成功后删除 token 文件、停止轮转，后续 `/setup` 永久返回 `410 Gone`。
+3. `POST /api/v1/setup` 在数据库事务内创建首个管理员账号（`is_admin = true`），互斥靠 `bootstrap_state` 单行表 `SELECT … FOR UPDATE`（没有 Valkey 锁），成功后删除 token 文件、停止轮转，后续 `/setup` 永久返回 `410 Gone`。
 
 ---
 

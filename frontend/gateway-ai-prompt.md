@@ -55,7 +55,7 @@
 ## 3. 安全防护与响应头（`security.rs`）
 
 1. **防 Exploit 与扫描探测**：拦截路径遍历、NUL 字节、超长 URI、`TRACE` 等非法方法及 `/.env`、`/.git`、`/wp-*`、`*.php`/`*.sql`/`*.map` 探测。
-2. **反爬 UA 拦截**：拦截常见漏洞扫描器与 AI/恶意爬虫 UA（由 `BLOG_GATEWAY_ANTI_SCRAPE` / `BLOG_GATEWAY_BLOCKED_UA` 控制），同时放行 Googlebot、Bingbot、Baiduspider 等主流搜索引擎。
+2. **反爬 UA 拦截**：拦截常见漏洞扫描器与 AI/恶意爬虫 UA（由 `BLOG_GATEWAY_ANTI_SCRAPE` / `BLOG_GATEWAY_BLOCKED_UA` 控制）。**只有黑名单**：UA 是客户端自报的字符串，"白名单优先"等于在 UA 里带一个 `Googlebot` 就能绕过整个名单；Googlebot、Bingbot、Baiduspider 的 UA 不含名单里的标记，所以照常放行。
 3. **按 IP 分级限流**：区分全站与抓取敏感路径的每分钟限流桶，超限返回 `429` + `Retry-After: 60`。
 4. **防盗链**：对媒体与静态图片/字体资产校验 `Referer` 与 `Sec-Fetch-Site`。
 5. **统一安全响应头**：
@@ -68,20 +68,21 @@
 
 ---
 
-## 4. 容器镜像（`frontend/Dockerfile`）
+## 4. 容器镜像（`frontend/Dockerfile`、`packaging/`）
 
-三阶段构建：
-1. `static-files`（`docker.io/library/node:24-bookworm-slim@sha256:...`）：校验官方 `pnpm` tarball SHA-512 后离线安装，冻结锁文件安装依赖并执行 `pnpm build` 生成 `dist/`。
-2. `builder`（`docker.io/library/rust:1.99-alpine@sha256:...`）：安装 `build-base`、`cmake`，`cargo build --release --locked --bin blog-gateway`。
-3. 运行时（`gcr.io/distroless/static-debian13:nonroot@sha256:...`）：以 `USER 65532:65532` 运行 `/usr/local/bin/blog-gateway`，静态文件位于 `/var/www/blog/`，监听 `0.0.0.0:8080`，`HEALTHCHECK` 调用 `["/usr/local/bin/blog-gateway", "--healthcheck"]`。
+默认 `./scripts/build_images.sh` 在 Linux 上通过 Bubblewrap 运行 Melange，直接编译 Rust、构建 Astro、签署 APK 和索引。apko 组装 Wolfi 单层镜像，Trivy 直接扫描归档，ORAS 负责发布，全程无需 Docker。
+
+可选 `./scripts/build_images.sh --builder docker` 使用原多阶段 Dockerfile。Node.js 构建静态站，Rust 编译网关，运行阶段使用 Distroless。两种模式都校验 pnpm 的 SHA-512，使用冻结的 pnpm 和 Cargo 锁文件。
+
+网关以 `USER 65532:65532` 运行 `/usr/local/bin/blog-gateway`，静态文件位于 `/var/www/blog/`，监听 `0.0.0.0:8080`，`HEALTHCHECK` 调用 `["/usr/local/bin/blog-gateway", "--healthcheck"]`。
 
 ---
 
 ## 5. SBOM 与供应链安全审计（`scripts/build_images.sh`）
 
-1. **基础镜像校验**：核对 `backend/Dockerfile` 与 `frontend/Dockerfile` 中所有基础镜像的不可变 SHA-256 digest，并用 `cosign verify` 验证 Distroless 发布者签名。
+1. **基础镜像校验**：默认核对 Wolfi 公钥、APK 签名和 apko 镜像层摘要，CI 用 Cosign 验证 Melange 和 apko 发布签名。Docker 模式核对编译和运行基座摘要、Distroless 签名及基础层。
 2. **CycloneDX SBOM 生成**：使用锁文件（`frontend/pnpm-lock.yaml`、`frontend/gateway/Cargo.lock`、`backend/Cargo.lock`）通过 `trivy fs --include-dev-deps --format cyclonedx` 生成三份 SBOM（`frontend-node.cdx.json`、`pingora-rust.cdx.json`、`backend-rust.cdx.json`），存放在 `artifacts/image-security/run.*/`。
-3. **漏洞与 CIS 合规扫描**：Trivy 扫描三份清单与两张最终镜像，执行 `docker-cis-1.6.0` 检查、`docker export` 文件系统审计（含 setuid/setgid 检查），并对全部报告与镜像 ID 生成 `SHA256SUMS` 与签名（`SHA256SUMS.sig`、`audit.pub`）。
+3. **漏洞与 CIS 合规扫描**：Trivy 扫描三份清单与两张最终镜像，执行 `docker-cis-1.6.0` 检查、OCI 单层归档或 `docker export` 文件系统审计（含 setuid/setgid 检查），并对全部报告与镜像 ID 生成 `SHA256SUMS` 与签名（`SHA256SUMS.sig`、`audit.pub`）。
 
 ---
 
